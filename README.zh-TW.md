@@ -2,8 +2,7 @@
 
 [English](README.md) | **繁體中文**
 
-**讓 Claude Code、Cursor 或任何支援 MCP 的 AI 工具，透過你自己 Chrome 裡登入的 Gemini 網頁版，使用 Gemini 對話和 Nano Banana 生圖。**
-不需要 API 金鑰，不截圖。每次呼叫只回傳一行精簡的 JSON，幾乎不花 AI 工具的 token。
+**讓你的 Agent 和 Gemini 一起加入 session。**
 
 > **非官方工具。** 本專案與 Google 無關，未經 Google 認可或贊助。「Gemini」是 Google LLC 的商標。請參閱[免責聲明](#免責聲明)。
 

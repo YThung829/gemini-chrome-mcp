@@ -2,8 +2,7 @@
 
 **English** | [繁體中文](README.zh-TW.md)
 
-**Use Gemini — chat and Nano Banana image generation — from Claude Code, Cursor or any MCP client, through your own Gemini web account in Chrome.**
-No API key. No screenshots. One tool call returns one compact JSON result, so it costs your agent almost no tokens.
+**Let your agent and Gemini join the same session.**
 
 > **Unofficial.** Not affiliated with, endorsed by or sponsored by Google. "Gemini" is a trademark of Google LLC. See [Disclaimer](#disclaimer).
 
