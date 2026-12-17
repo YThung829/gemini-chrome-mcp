@@ -12,7 +12,7 @@ gemini-chrome status                                    # {"ready":true,"logged_
 gemini-chrome ask "question" --new                      # {"ok","answer"(markdown),"chat_url","seconds"}
 gemini-chrome ask "follow-up" --chat <chat_url>         # continue the same Gemini conversation
 gemini-chrome ask "review this" --attach draft.pdf --save notes/review.md   # long answer -> file, prints path only
-echo "long prompt" | gemini-chrome ask - --new
+gemini-chrome ask --file prompt.txt --new              # long or non-English prompts: write a UTF-8 file first (most reliable on Windows)
 gemini-chrome image "Generate an image: ..., vertical 9:16" -o <dir> --name p01      # {"ok","images":[path]}
 gemini-chrome image "Same character as the reference, ..." --ref <dir>/p01.jpeg -o <dir> --name p02
 gemini-chrome batch jobs.json -o <dir>                  # [{"name","prompt","ref":[...]}] one JSON line per job

@@ -110,6 +110,7 @@ gemini-chrome ask "Summarise self-attention in 3 bullets" --new
 gemini-chrome ask "Follow-up question" --chat https://gemini.google.com/app/xxxx
 gemini-chrome ask "Review this draft" --attach draft.pdf --save review.md
 echo "a very long prompt" | gemini-chrome ask - --new
+gemini-chrome ask --file prompt.txt --new   # safest for long or non-English prompts
 gemini-chrome image "Generate an image: a frog prince by a well, watercolor, vertical 9:16" -o out --name p01
 gemini-chrome image "The same character as the reference, now crying" --ref out/p01.jpeg -o out --name p02
 gemini-chrome batch jobs.json -o out   # [{"name": "p01", "prompt": "...", "ref": ["a.png"]}]
@@ -132,6 +133,7 @@ If you prefer a skill to an MCP server, copy [`skills/gemini/SKILL.md`](skills/g
 
 - **`not signed in or page not loaded`**: run `gemini-chrome login` and sign in in the window.
 - **Something stopped working after a Gemini update**: run `gemini-chrome probe`, then adjust the `SEL_*` selectors at the top of [`core.py`](src/gemini_chrome_mcp/core.py). Issues and pull requests are welcome.
+- **Garbled non-English prompts on Windows**: piped text is decoded as UTF-8 first, but PowerShell 5.1 drops non-ASCII characters before they reach the tool (you get an explicit error). Pass the prompt as an argument or with `--file prompt.txt` (UTF-8, UTF-16 or BOM all work). If your console garbles the *output*, add `--ascii`. MCP clients are not affected.
 - **The interface language**: selectors cover English, Traditional/Simplified Chinese and Japanese. Others may need an extra label in `core.py`.
 
 ## Security notes

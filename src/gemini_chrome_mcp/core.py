@@ -103,7 +103,10 @@ class GeminiError(RuntimeError):
 
 
 def log(*a):
-    print(*a, file=sys.stderr, flush=True)
+    try:
+        print(*a, file=sys.stderr, flush=True)
+    except UnicodeEncodeError:  # legacy console code page
+        print(*(str(x).encode("ascii", "backslashreplace").decode() for x in a), file=sys.stderr, flush=True)
 
 
 # ---------- queue: one Gemini job at a time, across threads and processes ----------

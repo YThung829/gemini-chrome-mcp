@@ -15,22 +15,56 @@ EXAMPLES = """examples:
   gemini-chrome ask "Follow-up question" --chat https://gemini.google.com/app/xxxx
   gemini-chrome ask "Review this draft" --attach draft.pdf --save review.md
   echo "long prompt" | gemini-chrome ask - --new
+  gemini-chrome ask --file prompt.txt --new     # safest for long / non-English prompts on Windows
   gemini-chrome image "Generate an image: a frog prince by a well, watercolor, vertical 9:16" -o out --name p01
   gemini-chrome image "Same character as the reference, now sad" --ref out/p01.png -o out --name p02
   gemini-chrome batch jobs.json -o out     # [{"name":"p01","prompt":"...","ref":["a.png"],"new":true}]
 """
 
 
+ASCII = False
+
+
 def _print(obj):
-    print(json.dumps(obj, ensure_ascii=False), flush=True)
+    print(json.dumps(obj, ensure_ascii=ASCII), flush=True)
+
+
+def _decode(raw: bytes) -> str:
+    """Decode piped text robustly: Windows consoles default to a legacy code page (e.g. cp950)."""
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return raw[3:].decode("utf-8")
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        import locale
+        return raw.decode(locale.getpreferredencoding(False), errors="replace")
+
+
+def _read_prompt(a) -> str:
+    if getattr(a, "file", None):
+        return _decode(Path(a.file).expanduser().read_bytes()).strip()
+    if a.prompt == "-":
+        text = _decode(sys.stdin.buffer.read()).strip()
+        if "???" in text and not any(ord(ch) > 127 for ch in text):
+            raise core.GeminiError("The piped prompt looks garbled ('???'): the shell dropped non-ASCII characters "
+                                   "(PowerShell 5.1 does this). Pass the prompt as an argument or use --file.")
+        return text
+    if a.prompt is None:
+        raise core.GeminiError("Give a prompt, '-' for stdin, or --file")
+    return a.prompt
 
 
 def main(argv=None):
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
+    global ASCII
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(prog="gemini-chrome", description="Use the Gemini web app from scripts and AI agents.",
                                  epilog=EXAMPLES, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--version", action="version", version=__version__)
+    ap.add_argument("--ascii", action="store_true", help="escape non-ASCII in the JSON output (for consoles that garble UTF-8)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for c, h in (("login", "open the Chrome window to sign in"), ("status", "check sign-in"),
                  ("probe", "list page elements (debugging)")):
@@ -40,11 +74,13 @@ def main(argv=None):
     common.add_argument("--new", action="store_true", help="start a new conversation")
     common.add_argument("--timeout", type=int, default=300)
     q = sub.add_parser("ask", parents=[common], help="send a message, get the answer as Markdown")
-    q.add_argument("prompt", help='text, or "-" to read from stdin')
+    q.add_argument("prompt", nargs="?", help='text, or "-" to read from stdin')
+    q.add_argument("--file", "-f", help="read the prompt from a UTF-8 text file (safest for long or non-English prompts)")
     q.add_argument("--attach", nargs="*", default=[], help="files to upload")
     q.add_argument("--save", help="write the answer to a file and print only its path")
     g = sub.add_parser("image", aliases=["img"], parents=[common], help="generate image(s) and download them")
-    g.add_argument("prompt", help='text, or "-" to read from stdin')
+    g.add_argument("prompt", nargs="?", help='text, or "-" to read from stdin')
+    g.add_argument("--file", "-f", help="read the prompt from a UTF-8 text file")
     g.add_argument("-o", "--out", help=f"output folder (default {core.IMAGE_DIR})")
     g.add_argument("--name", help="file name without extension")
     g.add_argument("--ref", nargs="*", default=[], help="reference images")
@@ -53,10 +89,11 @@ def main(argv=None):
     b.add_argument("-o", "--out")
     b.add_argument("--timeout", type=int, default=300)
     a = ap.parse_args(argv)
-    if getattr(a, "prompt", None) == "-":
-        a.prompt = sys.stdin.read()
+    ASCII = a.ascii
 
     try:
+        if a.cmd in ("ask", "image", "img"):
+            a.prompt = _read_prompt(a)
         if a.cmd == "login":
             _print(core.login())
         elif a.cmd == "status":
@@ -68,7 +105,7 @@ def main(argv=None):
         elif a.cmd in ("image", "img"):
             _print(core.generate_image(a.prompt, a.out, a.name, a.chat, a.new or not a.chat, a.ref, a.timeout))
         elif a.cmd == "batch":
-            for j in json.loads(Path(a.file).read_text(encoding="utf-8")):
+            for j in json.loads(Path(a.file).read_text(encoding="utf-8-sig")):
                 try:
                     r = core.generate_image(j["prompt"], a.out, j.get("name"), j.get("chat"), j.get("new", True),
                                             j.get("ref", []), a.timeout)
