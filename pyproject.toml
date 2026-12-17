@@ -1,0 +1,31 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "gemini-chrome-mcp"
+version = "0.1.0"
+description = "Unofficial MCP server: use Gemini & Nano Banana image generation from Claude Code, Cursor or any MCP client via your own Gemini web account in Chrome. No API key, no screenshots."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "YThung829" }]
+keywords = ["mcp", "mcp-server", "gemini", "nano-banana", "claude-code", "image-generation", "playwright", "browser-automation", "ai-agents"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Operating System :: OS Independent",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = ["playwright>=1.40", "mcp>=1.2", "anyio>=4"]
+
+[project.urls]
+Homepage = "https://github.com/YThung829/gemini-chrome-mcp"
+Issues = "https://github.com/YThung829/gemini-chrome-mcp/issues"
+
+[project.scripts]
+gemini-chrome-mcp = "gemini_chrome_mcp.server:main"
+gemini-chrome = "gemini_chrome_mcp.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gemini_chrome_mcp"]

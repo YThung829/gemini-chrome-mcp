@@ -1,0 +1,15 @@
+# Belt and braces: the Chrome profile lives in ~/.gemini-chrome-mcp, never in the repo
+chrome-profile/
+chrome_profile/
+.gemini-chrome-mcp/
+*.lock
+out/
+images/
+
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.env
