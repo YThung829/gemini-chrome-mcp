@@ -38,11 +38,8 @@ SEL_IMG_MENU = ("generated-image-overflow-menu button, button[aria-label='More o
                 "button[aria-label='更多選項'], button[aria-label='更多选项'], button[aria-label='その他のオプション']")
 RE_DOWNLOAD = re.compile("Download|下載|下载|ダウンロード", re.I)
 
-# Convert the last response to Markdown (headings, lists, tables, code); skip the "thinking" panel.
-JS_LAST = r"""(sel) => {
-  const rs = document.querySelectorAll(sel);
-  if (!rs.length) return {n: 0, md: '', imgs: [], loading: false};
-  const r = rs[rs.length - 1];
+# Markdown converter shared by the page scripts below (headings, lists, tables, code; skips the "thinking" panel).
+JS_MD = r"""
   const skip = (e) => e.matches && e.matches('model-thoughts, .thoughts-container, button, mat-icon, .response-footer, message-actions, sources-carousel-inline, .citation-carousel');
   const inline = (e) => {
     let s = '';
@@ -88,13 +85,33 @@ JS_LAST = r"""(sel) => {
     }
     return out.filter(x => x !== '').join('\n\n');
   };
-  const root = r.querySelector('message-content .markdown, .markdown, message-content') || r;
+  const toMd = (r) => block(r.querySelector('message-content .markdown, .markdown, message-content') || r, 0).replace(/\n{3,}/g, '\n\n').trim();
   const done = (i) => i && i.complete && i.naturalWidth >= 256;
+  const userText = (u) => {
+    const lines = [...u.querySelectorAll('.query-text-line')].map(x => x.innerText);
+    if (lines.length) return lines.join('\n').trim();
+    const c = u.cloneNode(true); c.querySelectorAll('.cdk-visually-hidden, button, mat-icon').forEach(x => x.remove());
+    return (c.innerText || '').trim();
+  };
+"""
+
+# State of the last response: Markdown text, finished image URLs, still-loading flag.
+JS_LAST = r"""(sel) => {""" + JS_MD + r"""
+  const rs = document.querySelectorAll(sel);
+  if (!rs.length) return {n: 0, md: '', imgs: [], loading: false};
+  const r = rs[rs.length - 1];
   const gens = [...r.querySelectorAll('generated-image')];
   const imgs = gens.map(g => g.querySelector('img')).filter(done).map(i => i.src);
   const loading = gens.some(g => !done(g.querySelector('img')))
       || !!r.querySelector('mat-progress-spinner, mat-spinner, .loading-indicator, [class*="image-loading"]');
-  return {n: rs.length, md: block(root, 0).replace(/\n{3,}/g, '\n\n').trim(), imgs: [...new Set(imgs)], loading};
+  return {n: rs.length, md: toMd(r), imgs: [...new Set(imgs)], loading};
+}"""
+
+# All turns currently loaded in the conversation, in order.
+JS_TURNS = r"""() => {""" + JS_MD + r"""
+  return [...document.querySelectorAll('user-query, model-response')].map(e => e.tagName === 'USER-QUERY'
+      ? {role: 'user', text: userText(e)}
+      : {role: 'gemini', text: toMd(e), images: e.querySelectorAll('generated-image').length});
 }"""
 
 
@@ -263,15 +280,22 @@ def _attach(page, files):
     time.sleep(1.5)
 
 
-def _send(page, prompt, chat_url=None, new_chat=False, attachments=(), timeout=300, want_image=False):
+def _goto_chat(page, chat_url=None, new_chat=False):
     if chat_url:
-        if page.url.split("?")[0] != chat_url.split("?")[0]:
+        chat_url = _abs(chat_url)
+        if page.url.split("?")[0].split("#")[0] != chat_url.split("?")[0].split("#")[0]:
             page.goto(chat_url, wait_until="domcontentloaded")
-    elif new_chat:
+    elif new_chat or "/app" not in page.url:
         page.goto(HOME_URL, wait_until="domcontentloaded")
+
+
+def _send(page, prompt, chat_url=None, new_chat=False, attachments=(), timeout=300, want_image=False,
+          model=None, thinking=None):
+    _goto_chat(page, chat_url, new_chat)
     if not _ready(page):
         raise GeminiError("Gemini input box not found — not signed in or page not loaded. Run login/status.")
     time.sleep(1)
+    picked = _select_model(page, model, thinking) if (model or thinking) else None
     if attachments:
         _attach(page, attachments)
     n0 = _last(page)["n"]
@@ -302,7 +326,131 @@ def _send(page, prompt, chat_url=None, new_chat=False, attachments=(), timeout=3
     else:
         if not info or info["n"] <= n0:
             raise GeminiError(f"No response within {timeout}s")
-    return info, {"seconds": round(time.time() - t0), "chat_url": page.url}
+    meta = {"seconds": round(time.time() - t0), "chat_url": page.url}
+    if picked:
+        meta.update(picked)
+    return info, meta
+
+
+# ---------- models ----------
+SEL_MODE_BTN = "button[data-test-id='bard-mode-menu-button']"
+THINKING_LEVELS = {"low": 0, "medium": 1, "high": 2}
+
+
+def _abs(url):
+    return url if url.startswith("http") else "https://gemini.google.com" + url
+
+
+def _open_mode_menu(page):
+    btn = page.locator(SEL_MODE_BTN).first
+    btn.click()
+    menu = page.locator(f"#{btn.get_attribute('aria-controls')}") if btn.get_attribute("aria-controls") else page.locator("gem-menu").last
+    menu.wait_for(state="visible", timeout=10000)
+    return btn, menu
+
+
+def _close_menus(page):
+    for _ in range(3):
+        if not page.locator("gem-menu").count():
+            break
+        page.keyboard.press("Escape")
+        time.sleep(0.3)
+
+
+def _read_modes(page):
+    btn, menu = _open_mode_menu(page)
+    opts = page.evaluate("""(id) => {
+        const m = document.getElementById(id) || [...document.querySelectorAll('gem-menu')].pop();
+        return [...m.querySelectorAll("gem-menu-item[role=menuitemradio][data-test-id^='bard-mode-option']")].map((e, i) => {
+            const txt = (sel) => ((e.querySelector(sel) || {}).innerText || '').trim();
+            const dt = e.getAttribute('data-test-id') || '';
+            const label = txt('.label') || (e.innerText || '').trim().split('\\n')[0];
+            return {index: i, label, sublabel: txt('.sublabel'),
+                    selected: e.getAttribute('aria-checked') === 'true', available: !dt.includes('upsell')};
+        });
+    }""", btn.get_attribute("aria-controls") or "")
+    return btn, menu, opts
+
+
+def _select_model(page, model=None, thinking=None):
+    btn, menu, opts = _read_modes(page)
+    try:
+        chosen = next((o for o in opts if o["selected"]), None)
+        if model:
+            key = str(model).strip().lower()
+            if key.isdigit():
+                cand = [o for o in opts if o["index"] == int(key)]
+            elif key == "auto":
+                cand = opts[:1]
+            else:
+                cand = [o for o in opts if key in (o["label"] + " " + o["sublabel"]).lower()]
+            if not cand:
+                raise GeminiError(f"Model '{model}' not found. Available: " + ", ".join(f"{o['index']}: {o['label']} {o['sublabel']}".strip() for o in opts))
+            o = cand[0]
+            if not o["available"]:
+                raise GeminiError(f"Model '{o['label']} {o['sublabel']}' is not included in this Google account's plan")
+            if not o["selected"]:
+                menu.locator("gem-menu-item[role=menuitemradio][data-test-id^='bard-mode-option']").nth(o["index"]).click()
+                time.sleep(0.8)
+            chosen = o
+        if thinking:
+            lvl = THINKING_LEVELS.get(str(thinking).lower())
+            if lvl is None:
+                raise GeminiError("thinking must be low, medium or high")
+            if not page.locator("gem-menu").count():
+                _open_mode_menu(page)
+            sub_trigger = page.locator("gem-menu").last.locator("gem-menu-item[role=menuitem]")
+            if not sub_trigger.count():
+                raise GeminiError(f"The selected model ({chosen['sublabel'] or chosen['label']}) has no thinking-level setting")
+            sub_trigger.last.click()
+            time.sleep(0.8)
+            levels = page.locator("gem-menu").last.locator("gem-menu-item[role=menuitemradio]:not([data-test-id])")
+            if levels.count() < 3:
+                raise GeminiError("Thinking level is not adjustable for this model")
+            levels.nth(lvl).click()
+            time.sleep(0.6)
+    finally:
+        _close_menus(page)
+    res = {"model": f"{chosen['label']} {chosen['sublabel']}".strip() if chosen else None}
+    if thinking:
+        res["thinking"] = str(thinking).lower()
+    return res
+
+
+# ---------- conversations ----------
+def _sidebar(page, limit):
+    js = """(n) => [...document.querySelectorAll("conversations-list gem-nav-list-item a[href^='/app/']")].slice(0, n)
+                 .map(a => ({title: (a.innerText || '').trim().split('\\n')[0], url: 'https://gemini.google.com' + a.getAttribute('href')}))"""
+    items, prev = page.evaluate(js, limit), -1
+    while len(items) < limit and len(items) != prev:  # scroll the sidebar to load older chats
+        prev = len(items)
+        page.evaluate("""() => { const a = [...document.querySelectorAll("conversations-list gem-nav-list-item a")].pop();
+                                 if (a) a.scrollIntoView({block: 'end'}); }""")
+        time.sleep(1.5)
+        items = page.evaluate(js, limit)
+    return items
+
+
+def _search(page, query, limit):
+    page.goto("https://gemini.google.com/search", wait_until="domcontentloaded")
+    box = page.locator("input[enterkeyhint='search'], input[aria-label*='Search'], input[aria-label*='搜尋'], input[aria-label*='搜索']").first
+    box.wait_for(state="visible", timeout=15000)
+    box.fill(query)
+    js = """(n) => [...document.querySelectorAll("a[href^='/app/']")].filter(a => !a.closest('conversations-list')).slice(0, n).map(a => {
+        let lines = (a.innerText || '').split('\\n').map(x => x.trim()).filter(Boolean);
+        if (lines.length && /^[a-z_]+$/.test(lines[0])) lines = lines.slice(1);      // icon ligature, e.g. chat_bubble
+        const date = lines.length > 2 && lines[lines.length - 1].length <= 16 ? lines.pop() : '';
+        return {title: lines[0] || '', snippet: lines.slice(1).join(' ').slice(0, 160), date,
+                url: 'https://gemini.google.com' + a.getAttribute('href').split('#')[0]};
+    })"""
+    res, prev, t0 = [], None, time.time()
+    while time.time() - t0 < 20:  # wait until results settle
+        time.sleep(1.5)
+        res = page.evaluate(js, limit)
+        if res and res == prev:
+            break
+        prev = res
+    return res
 
 
 # ---------- images ----------
@@ -357,9 +505,10 @@ def login() -> dict:
                            "(you only need to do this once), then call status."}
 
 
-def ask(prompt, chat_url=None, new_chat=False, attachments=(), save_to=None, timeout=300) -> dict:
+def ask(prompt, chat_url=None, new_chat=False, attachments=(), save_to=None, timeout=300,
+        model=None, thinking=None) -> dict:
     with session() as page:
-        info, meta = _send(page, prompt, chat_url, new_chat, attachments, timeout)
+        info, meta = _send(page, prompt, chat_url, new_chat, attachments, timeout, model=model, thinking=thinking)
     res = {"ok": bool(info["md"]), **meta}
     if save_to:
         p = Path(save_to).expanduser()
@@ -372,18 +521,71 @@ def ask(prompt, chat_url=None, new_chat=False, attachments=(), save_to=None, tim
 
 
 def generate_image(prompt, output_dir=None, name=None, chat_url=None, new_chat=False,
-                   reference_images=(), timeout=300) -> dict:
+                   reference_images=(), timeout=300, model=None, thinking=None) -> dict:
     out = Path(output_dir).expanduser() if output_dir else IMAGE_DIR
     out.mkdir(parents=True, exist_ok=True)
     name = name or time.strftime("gemini_%Y%m%d_%H%M%S")
     with session() as page:
-        info, meta = _send(page, prompt, chat_url, new_chat, reference_images, timeout, want_image=True)
+        info, meta = _send(page, prompt, chat_url, new_chat, reference_images, timeout, want_image=True,
+                           model=model, thinking=thinking)
         saved = []
         for i, src in enumerate(info["imgs"]):
             p = _download(page, i, src, _free_stem(out, name if len(info["imgs"]) == 1 else f"{name}_{i + 1}"))
             if p:
                 saved.append(str(p.resolve()))
     return {"ok": bool(saved), "images": saved, "text": re.sub(r"\s+", " ", info["md"])[:200], **meta}
+
+
+def models() -> dict:
+    """Models offered in the Gemini model picker for this account, and which one is selected."""
+    with session() as page:
+        _goto_chat(page)
+        if not _ready(page):
+            raise GeminiError("Gemini page not ready — not signed in? Run login/status.")
+        try:
+            _, _, opts = _read_modes(page)
+        finally:
+            _close_menus(page)
+    return {"models": opts, "thinking_levels": list(THINKING_LEVELS)}
+
+
+def list_chats(query=None, limit=20) -> dict:
+    """Recent conversations from the sidebar, or a search across all conversations (titles and contents)."""
+    with session() as page:
+        back = page.url
+        _goto_chat(page)
+        if not _ready(page):
+            raise GeminiError("Gemini page not ready — not signed in? Run login/status.")
+        if query:
+            chats = _search(page, query, limit)
+            page.goto(back if "/app" in back else HOME_URL, wait_until="domcontentloaded")
+        else:
+            chats = _sidebar(page, limit)
+    return {"ok": True, "count": len(chats), "chats": chats}
+
+
+def read_chat(chat_url, last=10, max_chars=4000) -> dict:
+    """The last `last` turns of a conversation (user and Gemini), as text/Markdown.
+
+    Each Gemini answer is cut to max_chars (0 = no limit) to keep the result small.
+    """
+    with session() as page:
+        _goto_chat(page, chat_url)
+        page.locator("user-query, model-response").first.wait_for(timeout=20000)
+        time.sleep(1)
+        count = lambda: page.evaluate("() => document.querySelectorAll('user-query, model-response').length")
+        prev = -1
+        while count() < last and count() != prev:  # older turns load when scrolling up
+            prev = count()
+            page.evaluate("() => document.querySelector('user-query, model-response').scrollIntoView({block: 'start'})")
+            time.sleep(1.5)
+        turns = page.evaluate(JS_TURNS)
+        title = page.title().rsplit(" - ", 1)[0]
+    turns = turns[-last:] if last else turns
+    for t in turns:
+        if max_chars and len(t["text"]) > max_chars:
+            t["text"] = t["text"][:max_chars] + f"… [truncated, {len(t['text'])} chars]"
+    return {"ok": True, "title": title, "chat_url": _abs(chat_url), "turns": turns}
 
 
 def probe() -> dict:

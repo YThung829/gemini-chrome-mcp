@@ -18,6 +18,11 @@ EXAMPLES = """examples:
   gemini-chrome ask --file prompt.txt --new     # safest for long / non-English prompts on Windows
   gemini-chrome image "Generate an image: a frog prince by a well, watercolor, vertical 9:16" -o out --name p01
   gemini-chrome image "Same character as the reference, now sad" --ref out/p01.png -o out --name p02
+  gemini-chrome ask "Hard proof question" --new --model pro --thinking high
+  gemini-chrome models                          # what the model picker offers on this account
+  gemini-chrome chats                           # recent conversations (title + URL)
+  gemini-chrome chats "JEPA"                    # search all conversations
+  gemini-chrome read https://gemini.google.com/app/xxxx -n 6
   gemini-chrome batch jobs.json -o out     # [{"name":"p01","prompt":"...","ref":["a.png"],"new":true}]
 """
 
@@ -67,12 +72,21 @@ def main(argv=None):
     ap.add_argument("--ascii", action="store_true", help="escape non-ASCII in the JSON output (for consoles that garble UTF-8)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for c, h in (("login", "open the Chrome window to sign in"), ("status", "check sign-in"),
-                 ("probe", "list page elements (debugging)")):
+                 ("models", "list the models in Gemini's model picker"), ("probe", "list page elements (debugging)")):
         sub.add_parser(c, help=h)
+    lc = sub.add_parser("chats", help="list recent conversations, or search all of them")
+    lc.add_argument("query", nargs="?", help="search titles and contents")
+    lc.add_argument("-n", "--limit", type=int, default=20)
+    rc = sub.add_parser("read", help="read the last turns of a conversation")
+    rc.add_argument("chat", help="conversation URL (or /app/<id>)")
+    rc.add_argument("-n", "--last", type=int, default=10, help="number of turns (user + Gemini messages)")
+    rc.add_argument("--max-chars", type=int, default=4000, help="cut each message to this length (0 = no limit)")
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--chat", help="continue this Gemini conversation URL")
     common.add_argument("--new", action="store_true", help="start a new conversation")
     common.add_argument("--timeout", type=int, default=300)
+    common.add_argument("--model", "-m", help="model from the picker: name (e.g. auto, pro), or index from `models`")
+    common.add_argument("--thinking", choices=["low", "medium", "high"], help="thinking level, if the model has one")
     q = sub.add_parser("ask", parents=[common], help="send a message, get the answer as Markdown")
     q.add_argument("prompt", nargs="?", help='text, or "-" to read from stdin')
     q.add_argument("--file", "-f", help="read the prompt from a UTF-8 text file (safest for long or non-English prompts)")
@@ -100,10 +114,17 @@ def main(argv=None):
             _print(core.status())
         elif a.cmd == "probe":
             _print(core.probe())
+        elif a.cmd == "models":
+            _print(core.models())
+        elif a.cmd == "chats":
+            _print(core.list_chats(a.query, a.limit))
+        elif a.cmd == "read":
+            _print(core.read_chat(a.chat, a.last, a.max_chars))
         elif a.cmd == "ask":
-            _print(core.ask(a.prompt, a.chat, a.new, a.attach, a.save, a.timeout))
+            _print(core.ask(a.prompt, a.chat, a.new, a.attach, a.save, a.timeout, a.model, a.thinking))
         elif a.cmd in ("image", "img"):
-            _print(core.generate_image(a.prompt, a.out, a.name, a.chat, a.new or not a.chat, a.ref, a.timeout))
+            _print(core.generate_image(a.prompt, a.out, a.name, a.chat, a.new or not a.chat, a.ref, a.timeout,
+                                       a.model, a.thinking))
         elif a.cmd == "batch":
             for j in json.loads(Path(a.file).read_text(encoding="utf-8-sig")):
                 try:
@@ -114,6 +135,10 @@ def main(argv=None):
                 _print({"name": j.get("name"), **r})
     except core.GeminiError as e:
         _print({"ok": False, "error": str(e)})
+        sys.exit(1)
+    except Exception as e:  # keep the one-JSON-line contract even on unexpected failures
+        _print({"ok": False, "error": f"{type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}",
+                "hint": "If Gemini's page changed, run `gemini-chrome probe` and report it."})
         sys.exit(1)
 
 

@@ -21,6 +21,8 @@ What you get:
 
 - **Ask Gemini** anything and get the answer back as clean Markdown (headings, lists, tables, code).
 - **Continue conversations**: every result includes a `chat_url`; pass it back to keep the context.
+- **Find and read old conversations**: list recent chats, search all of them by keyword, and read the last messages of any chat — handy for picking up a discussion in a new agent session.
+- **Choose the model and thinking level** from Gemini's model picker per request.
 - **Attach files** (PDFs, images) for review or analysis.
 - **Generate images** with Gemini and save them **at full resolution** (e.g. 1512×2688), with **reference images** to keep a character or style consistent across a series.
 - **Safe for parallel agents**: calls from several sessions are queued automatically.
@@ -82,10 +84,15 @@ Ask your agent to call `gemini_login`, or run `gemini-chrome login`. A Chrome wi
 
 | Tool | What it does |
 |---|---|
-| `gemini_ask(prompt, chat_url?, new_chat?, attachments?, save_to?, timeout?)` | Send a message, get the answer as Markdown. `save_to` writes long answers to a file and returns only the path. |
-| `gemini_generate_image(prompt, output_dir?, name?, chat_url?, new_chat?, reference_images?, timeout?)` | Generate image(s) and save them at full size; returns file paths. |
+| `gemini_ask(prompt, chat_url?, new_chat?, attachments?, save_to?, model?, thinking?, timeout?)` | Send a message, get the answer as Markdown. `save_to` writes long answers to a file and returns only the path. |
+| `gemini_generate_image(prompt, output_dir?, name?, chat_url?, new_chat?, reference_images?, model?, timeout?)` | Generate image(s) and save them at full size; returns file paths. |
+| `gemini_list_chats(query?, limit?)` | Recent conversations (title + `chat_url`), or a keyword search across all conversations (with snippet and date). |
+| `gemini_read_chat(chat_url, last?, max_chars?)` | The last messages of a conversation (user and Gemini), each cut to `max_chars`. |
+| `gemini_models()` | The models in Gemini's picker for your account: label, sublabel, selected, available on your plan. |
 | `gemini_status()` | Is the window open, signed in and ready? |
 | `gemini_login()` | Open the window so the user can sign in. |
+
+`model` matches the picker by name (any part of the label or sublabel, e.g. `"auto"`, `"pro"`) or by index from `gemini_models`. `thinking` is `low`, `medium` or `high` where the model offers it. Like a manual choice in the web UI, the selection stays in effect for later requests.
 
 Example results:
 
@@ -113,6 +120,11 @@ echo "a very long prompt" | gemini-chrome ask - --new
 gemini-chrome ask --file prompt.txt --new   # safest for long or non-English prompts
 gemini-chrome image "Generate an image: a frog prince by a well, watercolor, vertical 9:16" -o out --name p01
 gemini-chrome image "The same character as the reference, now crying" --ref out/p01.jpeg -o out --name p02
+gemini-chrome ask "A hard question" --new --model pro --thinking high
+gemini-chrome models                   # what the model picker offers on your account
+gemini-chrome chats                    # recent conversations
+gemini-chrome chats "attention"        # search all conversations
+gemini-chrome read https://gemini.google.com/app/xxxx -n 6
 gemini-chrome batch jobs.json -o out   # [{"name": "p01", "prompt": "...", "ref": ["a.png"]}]
 gemini-chrome probe                    # debugging: what the tool can see on the page
 ```
@@ -156,6 +168,8 @@ This is an independent, unofficial project for personal use. It automates the Ge
 - **不截圖、很省 token**：一次呼叫只回一行 JSON；等待 Gemini 生成的過程在本機完成，不花 token。
 - **原尺寸圖片下載**，支援**參考圖**，讓角色在一系列圖片裡保持一致。
 - **延續對話**：結果裡的 `chat_url` 傳回去，就會接著同一個 Gemini 對話。也可以附 PDF 或圖片請 Gemini 審閱。
+- **找舊對話、讀對話內容**：列出最近的對話、用關鍵字搜尋全部對話，或讀出某個對話最近幾則問答，方便在新的 session 接續之前的討論。
+- **選模型與思考程度**：每次呼叫可以指定 Gemini 模型挑選器裡的模型，以及低／中／高思考程度。
 - **多個 session 同時呼叫會自動排隊**；**不會覆蓋既有檔案**。
 
 **安裝**（Claude Code）：

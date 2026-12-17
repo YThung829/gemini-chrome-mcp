@@ -15,9 +15,15 @@ gemini-chrome ask "review this" --attach draft.pdf --save notes/review.md   # lo
 gemini-chrome ask --file prompt.txt --new              # long or non-English prompts: write a UTF-8 file first (most reliable on Windows)
 gemini-chrome image "Generate an image: ..., vertical 9:16" -o <dir> --name p01      # {"ok","images":[path]}
 gemini-chrome image "Same character as the reference, ..." --ref <dir>/p01.jpeg -o <dir> --name p02
+gemini-chrome chats                                     # recent conversations: [{"title","url"}]
+gemini-chrome chats "keyword"                           # search all conversations (title, snippet, date, url)
+gemini-chrome read <chat_url> -n 6                      # last 6 messages of a conversation (to recall context)
+gemini-chrome models                                    # models in the picker (label, sublabel, selected, available)
+gemini-chrome ask "..." --chat <url> --model pro --thinking high   # pick model / thinking level (stays selected)
 gemini-chrome batch jobs.json -o <dir>                  # [{"name","prompt","ref":[...]}] one JSON line per job
 ```
 
+- To resume an earlier discussion, find it with `chats "keyword"`, skim it with `read`, then continue with `ask --chat`.
 - Keep each project's `chat_url` (e.g. in a notes file) and pass `--chat` to stay in one thread; `--new` for unrelated topics.
 - Images: begin with "Generate an image:" and give the aspect ratio. Files are saved at full size and never overwritten.
 - Typical time: text 5–20 s, image 30–60 s. Parallel calls queue automatically.
